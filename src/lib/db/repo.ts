@@ -6,11 +6,18 @@ import type { ApplicationCtx, Repo, SessionRow, TurnRow } from "../interview/ser
  * Supabase implementation of the interview Repo. Every query also filters on user_id —
  * RLS already enforces this, the explicit filter is belt-and-braces.
  */
+type DbErr = { message?: string; code?: string; details?: string | null; hint?: string | null };
+/** Supabase errors are plain objects and HEAD requests have empty messages — keep every clue. */
+export function dbError(e: DbErr, status?: number) {
+  const parts = [e.message, e.code && `code=${e.code}`, status && `http=${status}`, e.details, e.hint].filter(Boolean);
+  return new Error(`Database error: ${parts.join(" | ") || "unknown"}`);
+}
+
 export class SupabaseRepo implements Repo {
   constructor(private db: SupabaseClient) {}
 
-  private must<T>(r: { data: T | null; error: { message: string } | null }): T {
-    if (r.error) throw new Error(`Database error: ${r.error.message}`);
+  private must<T>(r: { data: T | null; error: DbErr | null; status?: number }): T {
+    if (r.error) throw dbError(r.error, r.status);
     return r.data as T;
   }
 
@@ -72,7 +79,7 @@ export class SupabaseRepo implements Repo {
 
   async countUsage(userId: string, kind: string, sinceIso: string) {
     const r = await this.db.from("usage_events").select("id", { count: "exact", head: true }).eq("user_id", userId).eq("kind", kind).gte("created_at", sinceIso);
-    if (r.error) throw new Error(`Database error: ${r.error.message}`);
+    if (r.error) throw dbError(r.error, r.status);
     return r.count ?? 0;
   }
 

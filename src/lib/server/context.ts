@@ -36,7 +36,7 @@ export function handle(fn: () => Promise<unknown>) {
       console.error("[ai]", e);
       return NextResponse.json({ error: "The AI interviewer is busy or returned something unusable. Your progress is saved — please try again in a moment." }, { status: 503 });
     }
-    console.error("[api]", e);
+    console.error("[api]", e instanceof Error ? e : JSON.stringify(e));
     return NextResponse.json({ error: "Something went wrong on our side. Please try again." }, { status: 500 });
   });
 }
