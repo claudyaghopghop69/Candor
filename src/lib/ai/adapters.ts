@@ -13,15 +13,20 @@ export class OpenAICompatibleProvider implements LLMProvider {
   ) {}
 
   async complete(req: CompletionRequest, signal?: AbortSignal): Promise<string> {
+    const model = this.opts.models[req.tier];
+    // gpt-oss models reason before answering, and reasoning counts against max_tokens:
+    // keep reasoning short and leave headroom so the JSON answer isn't cut off.
+    const reasoning = /gpt-oss/.test(model);
     const res = await fetch(`${this.opts.baseUrl.replace(/\/$/, "")}/chat/completions`, {
       method: "POST",
       signal,
       headers: { "Content-Type": "application/json", ...(this.opts.apiKey ? { Authorization: `Bearer ${this.opts.apiKey}` } : {}) },
       body: JSON.stringify({
-        model: this.opts.models[req.tier],
+        model,
         messages: [{ role: "system", content: req.system }, { role: "user", content: req.user }],
         temperature: req.temperature,
-        max_tokens: req.maxTokens,
+        max_tokens: reasoning ? req.maxTokens + 2000 : req.maxTokens,
+        ...(reasoning ? { reasoning_effort: "low" } : {}),
         ...(req.json && this.opts.supportsJsonMode !== false ? { response_format: { type: "json_object" } } : {}),
       }),
     });

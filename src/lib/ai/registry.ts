@@ -9,7 +9,7 @@ type Env = Record<string, string | undefined>;
 
 const PRESETS: Record<string, { baseUrl: string; keyVar?: string; fast: string; smart: string; json?: boolean }> = {
   // Model IDs change often — override with <NAME>_MODEL_FAST / <NAME>_MODEL_SMART.
-  groq: { baseUrl: "https://api.groq.com/openai/v1", keyVar: "GROQ_API_KEY", fast: "llama-3.1-8b-instant", smart: "llama-3.3-70b-versatile" },
+  groq: { baseUrl: "https://api.groq.com/openai/v1", keyVar: "GROQ_API_KEY", fast: "openai/gpt-oss-20b", smart: "openai/gpt-oss-120b" },
   openrouter: { baseUrl: "https://openrouter.ai/api/v1", keyVar: "OPENROUTER_API_KEY", fast: "meta-llama/llama-3.3-70b-instruct:free", smart: "meta-llama/llama-3.3-70b-instruct:free", json: false },
   cerebras: { baseUrl: "https://api.cerebras.ai/v1", keyVar: "CEREBRAS_API_KEY", fast: "llama3.1-8b", smart: "llama-3.3-70b" },
   ollama: { baseUrl: "http://localhost:11434/v1", fast: "llama3.1:8b", smart: "qwen2.5:14b" },
