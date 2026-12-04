@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { fetchRetry } from "@/lib/fetchRetry";
 import { EXPERIENCE_LEVELS } from "@/lib/schemas";
 import { EXPERIENCE_LABEL } from "@/lib/labels";
 import { Button, Card, Field, Input, Notice, Select, Textarea } from "./ui";
@@ -9,7 +10,7 @@ type ResumeChoice = { kind: "existing"; id: string } | { kind: "upload" } | { ki
 interface Props { mode: "company" | "general"; resumes: { id: string; label: string }[] }
 
 async function api<T>(url: string, init: RequestInit): Promise<T> {
-  const res = await fetch(url, init);
+  const res = await fetchRetry(url, init);
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body.error ?? "Request failed");
   return body as T;

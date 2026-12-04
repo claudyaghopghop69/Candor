@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { fetchRetry } from "@/lib/fetchRetry";
 import { TYPE_LABEL } from "@/lib/labels";
 import { Badge, Button, Notice, Spinner, Textarea } from "./ui";
 
@@ -34,7 +35,7 @@ export function InterviewRoom(p: Props) {
     if (!skipped && !answer.trim()) return;
     setError(null); setBusy("answer");
     const text = answer.trim();
-    const res = await fetch(`/api/interviews/${p.sessionId}/answer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(skipped ? { skipped: true } : { skipped: false, answer: text }) });
+    const res = await fetchRetry(`/api/interviews/${p.sessionId}/answer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(skipped ? { skipped: true } : { skipped: false, answer: text }) });
     const body = await res.json().catch(() => ({}));
     setBusy(null);
     if (!res.ok) return setError(body.error ?? "Something went wrong. Your answer wasn't lost — try again.");
@@ -50,7 +51,7 @@ export function InterviewRoom(p: Props) {
   async function finish(endEarly = false) {
     setBusy("finish"); setError(null);
     if (endEarly) await fetch(`/api/interviews/${p.sessionId}/end`, { method: "POST" });
-    const res = await fetch(`/api/interviews/${p.sessionId}/finish`, { method: "POST" });
+    const res = await fetchRetry(`/api/interviews/${p.sessionId}/finish`, { method: "POST" });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) { setBusy(null); setEnded(true); return setError(body.error ?? "We couldn't build your report. Try again."); }
     router.push(body.report ? `/interview/${p.sessionId}/report` : "/dashboard");

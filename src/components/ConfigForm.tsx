@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { fetchRetry } from "@/lib/fetchRetry";
 import { DIFFICULTIES, INTERVIEW_TYPES, STYLES } from "@/lib/schemas";
 import { STYLE_LABEL, TYPE_LABEL } from "@/lib/labels";
 import { Button, Field, Notice, Select } from "./ui";
@@ -19,7 +20,7 @@ export function ConfigForm({ applicationId, focus }: { applicationId: string; fo
       question_count: Number(f.get("question_count") ?? 8), duration_minutes: Number(f.get("duration_minutes") ?? 30),
       follow_ups: f.get("follow_ups") !== "off", feedback_timing: f.get("feedback_timing") ?? "at_end",
     };
-    const res = await fetch("/api/interviews", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ application_id: applicationId, config }) });
+    const res = await fetchRetry("/api/interviews", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ application_id: applicationId, config }) });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) { setBusy(false); return setError(body.error ?? "Couldn't start the interview."); }
     sessionStorage.setItem(`opening:${body.sessionId}`, body.opening ?? "");

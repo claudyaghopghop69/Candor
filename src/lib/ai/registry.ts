@@ -36,5 +36,5 @@ export function providersFromEnv(env: Env = process.env): LLMProvider {
       supportsJsonMode: p.json,
     }));
   }
-  return new FallbackProvider(list, Number(env.AI_TIMEOUT_MS ?? 45000));
+  return new FallbackProvider(list, Number(env.AI_TIMEOUT_MS ?? 40000));
 }

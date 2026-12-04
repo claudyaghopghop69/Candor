@@ -17,6 +17,7 @@ export interface LLMProvider {
 }
 
 export class ProviderError extends Error {
+  retryAfterSec?: number;
   constructor(public provider: string, public status: number | null, message: string, public retryable: boolean) {
     super(`[${provider}] ${message}`);
   }

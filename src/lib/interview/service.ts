@@ -2,7 +2,7 @@
  * Orchestrates one interview: plan → turns → finish → report.
  * Storage is behind `Repo` (Supabase in production, in-memory in tests).
  */
-import type { CandidateProfile, CompanyProfile, InterviewConfig, InterviewPlan, MatchReport, RoleProfile, TurnResult } from "../schemas";
+import type { CandidateProfile, CompanyProfile, InterviewConfig, InterviewPlan, MatchReport, PlanItem, Report, RoleProfile, TurnResult } from "../schemas";
 import { InterviewConfig as ConfigSchema } from "../schemas";
 import type { InterviewAI } from "../ai/tasks";
 import { summarizeCandidate } from "../prompts/templates";
@@ -57,12 +57,19 @@ export class InterviewService {
     if (!app) throw new NotFoundError("Application not found");
     const config = ConfigSchema.parse(rawConfig ?? {});
 
-    const plan = await this.ai.planInterview({
-      jobTitle: app.job_title, company: app.company_name, industry: app.industry, experience: app.experience_level,
-      background: app.background, focusAreas: app.focus_areas, roundInfo: app.round_info,
-      candidate: app.candidate, role: app.role_profile, companyProfile: app.company_profile,
-      pastWeaknesses: await this.repo.pastWeaknesses(userId, applicationId), config,
-    });
+    const pastWeaknesses = await this.repo.pastWeaknesses(userId, applicationId);
+    let plan: InterviewPlan;
+    try {
+      plan = await this.ai.planInterview({
+        jobTitle: app.job_title, company: app.company_name, industry: app.industry, experience: app.experience_level,
+        background: app.background, focusAreas: app.focus_areas, roundInfo: app.round_info,
+        candidate: app.candidate, role: app.role_profile, companyProfile: app.company_profile, pastWeaknesses, config,
+      });
+    } catch (e) {
+      // Never block the user at the start: build a plan from the analysed JD/resume instead.
+      console.error("[plan] AI planning failed, using structured plan", e);
+      plan = structuredPlan(app, config, pastWeaknesses);
+    }
     await this.repo.logUsage(userId, "interview_start");
 
     const state = { ...initialState(config, this.now()), candidateSummary: summarizeCandidate(app.candidate, app.background) };
@@ -166,11 +173,18 @@ export class InterviewService {
     const comps = competencyScores(scoredTurns);
     const overall = overallScore(scoredTurns);
 
-    const narrative = await this.ai.generateReport({
+    let narrative: Awaited<ReturnType<InterviewAI["generateReport"]>>;
+    try {
+      narrative = await this.ai.generateReport({
       jobTitle: app.job_title, company: app.company_name, overallScore: overall, competencies: comps.map(({ competency, score }) => ({ competency, score })),
       turns: turns.map((t) => ({ seq: t.seq, question: t.question, answer: t.answer ?? "", score: t.score, skipped: t.skipped, missing: t.evaluation?.missing ?? [], flags: t.evaluation?.flags ?? [] })),
       role: app.role_profile, prepAreas: app.match_report?.prep_areas ?? [],
     });
+    } catch (e) {
+      // Scores are already computed in code; build the report from per-answer evaluations instead of failing.
+      console.error("[report] AI report failed, using structured report", e);
+      narrative = structuredReport(comps, turns);
+    }
 
     const report = {
       overall_score: overall,
@@ -188,3 +202,57 @@ export class InterviewService {
   }
 }
 
+
+// ───────── Structured fallbacks (used only when the AI step fails) ─────────
+// Built from the real analysed resume/JD and real per-answer evaluations — nothing invented.
+
+type Cat = PlanItem["category"];
+const RUBRIC_FOR: Record<Cat, PlanItem["rubric"]> = {
+  hr: "communication", resume_deep_dive: "behavioral", technical: "technical", functional: "technical",
+  case: "case", behavioral: "behavioral", hiring_manager: "behavioral",
+};
+
+export function structuredPlan(app: ApplicationCtx, config: InterviewConfig, weaknesses: string[]): InterviewPlan {
+  const role = app.role_profile; const cand = app.candidate;
+  const target = `${app.job_title}${app.company_name ? ` at ${app.company_name}` : ""}`;
+  const pool: PlanItem[] = [];
+  const add = (category: Cat, competency: string, question: string, intent: string, source: PlanItem["source"]) =>
+    pool.push({ category, competency: competency.slice(0, 80), question, intent, source, rubric: RUBRIC_FOR[category] });
+
+  add("hr", "Motivation & fit", `Walk me through your background and why you're applying for the ${target} role.`, "Opening: assess clarity and motivation for this role.", "role");
+  for (const w of weaknesses) add("functional", w, `Earlier you found ${w} difficult. Talk me through how you would approach it in this role.`, `Re-test past weakness: ${w}.`, "weakness");
+  for (const v of cand?.vulnerabilities ?? []) add("resume_deep_dive", "Resume depth", v.suggested_probe, `Verify understanding: ${v.detail}`, "resume");
+  for (const c of [...(role?.functional_competencies ?? []), ...(role?.technical_competencies ?? [])])
+    add("functional", c, `This role needs ${c}. How would you apply it in your first few months? Give a concrete example of how you'd do it.`, `Role competency from the job description: ${c}.`, "jd");
+  for (const r of (role?.responsibilities ?? []).slice(0, 4))
+    add("hiring_manager", "Role execution", `One of the main responsibilities is: "${r}". How would you plan and measure your work on this?`, `JD responsibility: ${r}.`, "jd");
+  for (const b of role?.behavioral_competencies ?? [])
+    add("behavioral", b, `Tell me about a time you showed ${b.toLowerCase()}. What was the situation, what did you do, and what was the result?`, `Behavioural competency: ${b}.`, "jd");
+  add("behavioral", "Ownership", "Tell me about a time you were responsible for a difficult outcome. What did you do personally, and what happened?", "STAR: ownership under pressure.", "general");
+  add("hr", "Motivation & fit", `Why ${app.company_name ?? "this kind of organisation"}, and what would you want to achieve in your first year?`, "Closing: motivation and expectations.", "general");
+
+  const wanted = config.interview_type === "full" ? null : config.interview_type;
+  const seen = new Set<string>();
+  const items = pool
+    .map((it) => (wanted ? { ...it, category: wanted, rubric: RUBRIC_FOR[wanted] } : it))
+    .filter((it) => { const k = it.question.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
+  const picked = [items[0], ...items.slice(1, -1).slice(0, config.question_count - 2), items[items.length - 1]].slice(0, config.question_count);
+  return { opening_line: `Hello, thanks for joining. Let's begin the interview for ${target}.`, items: picked, first_question: picked[0].question };
+}
+
+export function structuredReport(comps: { competency: string; score: number }[], turns: TurnRow[]): Report {
+  const sorted = [...comps].sort((a, b) => a.score - b.score);
+  const missing = turns.flatMap((t) => t.evaluation?.missing ?? []);
+  const good = turns.flatMap((t) => t.evaluation?.did_well ?? []);
+  return {
+    readiness: "needs_work",
+    summary: `Your strongest area was ${sorted[sorted.length - 1]?.competency ?? "—"} and the weakest was ${sorted[0]?.competency ?? "—"}. A detailed written summary couldn't be generated right now; the scores and per-question feedback below come from the evaluation of each answer.`,
+    strengths: [...new Set(good)].slice(0, 5),
+    weaknesses: [...new Set(missing)].slice(0, 5),
+    per_question: [],
+    roadmap: sorted.slice(0, 4).map((c, i) => ({
+      priority: i + 1, title: `Strengthen ${c.competency}`, why: `Scored ${c.score}/10 in this interview.`,
+      actions: [...new Set(turns.filter((t) => t.competency === c.competency).flatMap((t) => t.evaluation?.missing ?? []))].slice(0, 4),
+    })),
+  };
+}

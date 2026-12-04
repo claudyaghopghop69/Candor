@@ -64,9 +64,9 @@ ${DATA_RULES}
 - If there is no resume, base the analysis on the stated experience level and say so in fit_summary.`,
     user: `Candidate experience level: ${EXPERIENCE_HINT[experience] ?? experience}
 Candidate profile:
-${candidate ? fence("candidate_profile_json", j(candidate), 12000) : "none provided"}
+${candidate ? fence("candidate_profile", compactCandidate(candidate), 3500) : "none provided"}
 Role profile:
-${fence("role_profile_json", j(role), 8000)}
+${fence("role_profile", compactRole(role), 2500)}
 Return JSON: fit_summary, strong_matches[{requirement,evidence}], partial_matches[{requirement,evidence,gap}], missing[{requirement,how_to_prepare}], transferable_skills[], concerns[], likely_competencies[], prep_areas[].`,
   };
 }
@@ -101,11 +101,11 @@ Difficulty: ${c.config.difficulty}. Focus areas: ${j(c.focusAreas)}. Past weakne
 ${c.background ? fence("candidate_background", c.background, 2000) : ""}
 ${c.roundInfo ? fence("round_info", c.roundInfo, 2000) : ""}
 Candidate profile:
-${c.candidate ? fence("candidate_profile_json", j(c.candidate), 12000) : "none"}
+${c.candidate ? fence("candidate_profile", compactCandidate(c.candidate), 3000) : "none"}
 Role profile:
-${c.role ? fence("role_profile_json", j(c.role), 8000) : "none — infer typical expectations for the title and label them as general"}
+${c.role ? fence("role_profile", compactRole(c.role), 2200) : "none — infer typical expectations for the title and label them as general"}
 Company context:
-${c.companyProfile ? fence("company_profile_json", j(c.companyProfile), 6000) : "none"}
+${c.companyProfile ? fence("company_context", compactCompany(c.companyProfile), 1200) : "none"}
 Return JSON: {"opening_line": string, "items":[{"competency","category","rubric","intent","source","question"}], "first_question": string}`,
   };
 }
@@ -147,12 +147,12 @@ STEP 3 — Write next_question:
 - One question at a time. Never reveal scores or rubric in next_question.
 brief_feedback: two sentences of constructive feedback on this answer (may be shown to the candidate).`,
     user: `Interview so far (most recent last):
-${t.recent.map((r, i) => `Q${i + 1}: ${r.q}\n${fence("candidate_answer", r.a, 1200)}`).join("\n") || "(this is the first answer)"}
+${t.recent.map((r, i) => `Q${i + 1}: ${r.q}\n${fence("candidate_answer", r.a, 700)}`).join("\n") || "(this is the first answer)"}
 
 ${fence("candidate_summary", t.candidateSummary, 1000)}
 Current competency: ${t.currentItem.competency}. Intent: ${t.currentItem.intent}.${t.isFollowUp ? " (This was a follow-up question.)" : ""}
 Question asked: ${j(t.currentQuestion)}
-${fence("candidate_answer", t.answer, 6000)}
+${fence("candidate_answer", t.answer, 4000)}
 
 Return JSON: {"evaluation":{"criteria":[{"criterion","score","max","note"}],"flags":[],"did_well":[],"missing":[],"evidence_quote":""},"decision":"follow_up|next","follow_up_reason":"","next_question":"","brief_feedback":""}`,
   };
@@ -170,16 +170,47 @@ export function reportPrompt(args: {
 ${DATA_RULES}
 ${HONESTY_RULES}
 - Scores are already computed; do not change them. Explain them.
-- per_question: for every seq, give why_it_matters, a suggested_structure (steps), a stronger_answer_example written in the candidate's situation (realistic, not exaggerated, and clearly an example), and concepts_to_revise.
+- per_question: for every seq (keep each item brief; stronger_answer_example under 120 words), give why_it_matters, a suggested_structure (steps), a stronger_answer_example written in the candidate's situation (realistic, not exaggerated, and clearly an example), and concepts_to_revise.
 - roadmap: 3–6 priorities ordered by impact, based on the weakest competencies AND the job's requirements. Concrete actions, not platitudes.`,
     user: `Role: ${j(args.jobTitle)}${args.company ? ` at ${j(args.company)}` : ""}. Overall: ${args.overallScore}/100.
 Competency scores (0–10): ${j(args.competencies)}
-Role requirements: ${args.role ? j({ must: args.role.mandatory_qualifications, competencies: [...args.role.functional_competencies, ...args.role.technical_competencies], kpis: args.role.kpis }) : "general"}
+Role requirements: ${args.role ? j({ must: args.role.mandatory_qualifications.slice(0, 8), competencies: [...args.role.functional_competencies, ...args.role.technical_competencies].slice(0, 12), kpis: args.role.kpis.slice(0, 6) }).slice(0, 1500) : "general"}
 Pre-interview prep areas: ${j(args.prepAreas)}
 Turns:
-${args.turns.map((t) => `#${t.seq} [score ${t.skipped ? "skipped" : t.score}] flags=${j(t.flags)} missing=${j(t.missing)}\nQ: ${t.question}\n${fence("candidate_answer", t.answer || "(skipped)", 1500)}`).join("\n")}
+${args.turns.slice(0, 14).map((t) => `#${t.seq} [score ${t.skipped ? "skipped" : t.score}] flags=${j(t.flags)} missing=${j(t.missing)}\nQ: ${t.question}\n${fence("candidate_answer", t.answer || "(skipped)", 500)}`).join("\n")}
 Return JSON: {"readiness":"not_ready|needs_work|almost_ready|ready","summary","strengths":[],"weaknesses":[],"per_question":[{"seq","why_it_matters","suggested_structure":[],"stronger_answer_example","concepts_to_revise":[]}],"roadmap":[{"priority","title","why","actions":[]}]}`,
   };
+}
+
+const line = (label: string, xs: string[], n: number) => (xs.length ? `${label}: ${xs.slice(0, n).join("; ")}` : "");
+
+/** Plain-text profile for planning/matching — about a third the size of the JSON. */
+export function compactCandidate(p: CandidateProfile): string {
+  return [
+    p.headline,
+    line("Education", p.education.map((e) => `${e.degree}, ${e.institution}`), 3),
+    ...p.experience.slice(0, 5).map((e) => `${e.type}: ${e.title} @ ${e.organization} — ${e.highlights.slice(0, 2).join("; ")}`),
+    ...p.projects.slice(0, 4).map((x) => `Project: ${x.name} — ${x.summary.slice(0, 160)}`),
+    line("Technical skills", p.technical_skills, 15),
+    line("Functional skills", p.functional_skills, 12),
+    line("Achievements", [...p.quantified_achievements, ...p.achievements], 5),
+    line("Leadership", p.leadership, 3),
+    line("Certifications", p.certifications, 5),
+    line("Probe areas", p.vulnerabilities.map((v) => `${v.detail} (ask: ${v.suggested_probe})`), 5),
+  ].filter(Boolean).join("\n");
+}
+export function compactRole(r: RoleProfile): string {
+  return [
+    `${r.title}${r.seniority ? ` (${r.seniority})` : ""}`,
+    line("Responsibilities", r.responsibilities, 8),
+    line("Must have", r.mandatory_qualifications, 8),
+    line("Nice to have", r.preferred_qualifications, 5),
+    line("Competencies", [...r.functional_competencies, ...r.technical_competencies, ...r.behavioral_competencies], 14),
+    line("Tools", r.tools, 8), line("KPIs", r.kpis, 6), line("Interview themes", r.interview_themes, 8),
+  ].filter(Boolean).join("\n");
+}
+export function compactCompany(c: CompanyProfile): string {
+  return [...c.facts.slice(0, 8).map((f) => `[${f.provenance}] ${f.topic}: ${f.fact}`), line("Topics", c.interview_topics, 10)].filter(Boolean).join("\n");
 }
 
 /** Compact candidate summary used in every turn (instead of the full resume). */
